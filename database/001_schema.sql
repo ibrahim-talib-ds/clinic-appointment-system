@@ -53,6 +53,10 @@ CREATE TABLE users (
  user_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
  email VARCHAR(255) NOT NULL UNIQUE,
  password_hash TEXT NOT NULL,
+ full_name VARCHAR(160),
+ phone VARCHAR(30),
+ profile_image BYTEA,
+ profile_image_mime VARCHAR(30),
  role VARCHAR(20) NOT NULL CHECK(role IN ('admin','receptionist','doctor','patient')),
  patient_id BIGINT UNIQUE REFERENCES patients ON DELETE SET NULL,
  doctor_id BIGINT UNIQUE REFERENCES doctors ON DELETE SET NULL,
@@ -91,6 +95,21 @@ CREATE TABLE appointment_history (
  change_note TEXT
 );
 
+CREATE TABLE notifications (
+ notification_id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+ user_id BIGINT NOT NULL REFERENCES users(user_id) ON DELETE CASCADE,
+ appointment_id BIGINT REFERENCES appointments(appointment_id) ON DELETE SET NULL,
+ title VARCHAR(160) NOT NULL,
+ message TEXT NOT NULL,
+ notification_type VARCHAR(40) NOT NULL DEFAULT 'appointment',
+ is_read BOOLEAN NOT NULL DEFAULT FALSE,
+ created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+ read_at TIMESTAMPTZ
+);
+
+CREATE INDEX idx_notifications_user_created ON notifications(user_id,created_at DESC);
+CREATE INDEX idx_notifications_unread ON notifications(user_id,created_at DESC) WHERE NOT is_read;
+
 CREATE INDEX idx_appointments_patient_start ON appointments(patient_id,start_at DESC);
 CREATE INDEX idx_appointments_doctor_start ON appointments(doctor_id,start_at);
 CREATE INDEX idx_appointments_status_start ON appointments(status,start_at);
@@ -101,14 +120,20 @@ BEGIN NEW.updated_at := now(); RETURN NEW; END; $$;
 CREATE TRIGGER trg_patients_updated_at BEFORE UPDATE ON patients FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 CREATE TRIGGER trg_appointments_updated_at BEFORE UPDATE ON appointments FOR EACH ROW EXECUTE FUNCTION set_updated_at();
 
-CREATE OR REPLACE FUNCTION record_appointment_status_change() RETURNS TRIGGER LANGUAGE plpgsql AS $$
+-- Preserve the authenticated actor in appointment status history.
+-- Safe to apply more than once.
+CREATE OR REPLACE FUNCTION record_appointment_status_change()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+DECLARE
+ actor_id BIGINT;
 BEGIN
+ actor_id := NULLIF(current_setting('app.current_user_id', true), '')::BIGINT;
  IF TG_OP = 'INSERT' THEN
-  INSERT INTO appointment_history(appointment_id,old_status,new_status,change_note)
-  VALUES(NEW.appointment_id,NULL,NEW.status,'Appointment created');
+  INSERT INTO appointment_history(appointment_id,old_status,new_status,changed_by,change_note)
+  VALUES(NEW.appointment_id,NULL,NEW.status,actor_id,'Appointment created');
  ELSIF NEW.status IS DISTINCT FROM OLD.status THEN
-  INSERT INTO appointment_history(appointment_id,old_status,new_status,change_note)
-  VALUES(NEW.appointment_id,OLD.status,NEW.status,'Status updated');
+  INSERT INTO appointment_history(appointment_id,old_status,new_status,changed_by,change_note)
+  VALUES(NEW.appointment_id,OLD.status,NEW.status,actor_id,'Status updated');
  END IF;
  RETURN NEW;
 END; $$;

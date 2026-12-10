@@ -8,6 +8,7 @@ venv/
 .env
 .env.*
 !.env.example
+!.env.production.example
 node_modules/
 dist/
 .vite/
@@ -19,3 +20,7 @@ dist/
 htmlcov/
 
 *.tsbuildinfo
+data/
+
+# Local recovery copies are not part of the source repository
+*.bak
